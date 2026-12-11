@@ -53,7 +53,7 @@ railway-booking-system/
 │   │       ├── cancellation_service.py     # Full/partial cancellation & FIFO RAC/WL auto-upgrade engine
 │   │       └── pnr_generator.py            # [Placeholder] Dedicated PNR generator helper
 │   ├── tests/
-│   │   └── load_test.py                    # [Placeholder] Locust 100-concurrent-user load test
+│   │   └── load_test.py                    # Locust 100-concurrent-user load test + double-booking check
 │   ├── seed.py                             # Seeds 22 stations, 10 trains, 3,200 seats, 30-day inventory
 │   ├── test_setup.py                       # Auth & DB seed verification script
 │   ├── test_chunk3.py                      # Station autocomplete & train search verification script
@@ -180,4 +180,4 @@ python test_setup.py
 - [x] Ticket cancellation & RAC/WL auto-upgrade (`bookings.py`, `cancellation_service.py`)
 - [x] Live PNR enquiry, booking history & cancellation UI (`PnrEnquiryWidget.jsx`, `MyBookingsPage.jsx`)
 - [x] Admin train/schedule management (`admin.py`, `AdminDashboard.jsx`)
-- [ ] 100-concurrent-user Locust load test (`tests/load_test.py`)
+- [x] 100-concurrent-user Locust load test (`tests/load_test.py`)

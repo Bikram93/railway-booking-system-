@@ -131,6 +131,11 @@ class TrainScheduleInventory(Base):
 
 class Booking(Base):
     __tablename__ = "bookings"
+    __table_args__ = (
+        Index("idx_booking_train_date_class", "train_id", "travel_date", "coach_class"),
+        Index("idx_booking_pnr", "pnr"),
+        Index("idx_booking_status_lock", "status", "locked_until"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     pnr: Mapped[str] = mapped_column(String(10), unique=True, index=True)
@@ -178,3 +183,4 @@ class Passenger(Base):
 
     booking: Mapped["Booking"] = relationship(back_populates="passengers")
     seat: Mapped["Seat | None"] = relationship()
+

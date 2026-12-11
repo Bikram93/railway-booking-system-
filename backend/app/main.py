@@ -1,6 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import auth, trains, bookings, admin
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+
 
 app = FastAPI(title="IRCTC Railway Reservation API", version="1.0.0")
 
@@ -20,3 +23,10 @@ app.include_router(admin.router)
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+
+
+# Place at the very bottom of backend/app/main.py (after all API routers):
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+if FRONTEND_DIST.exists():
+    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
