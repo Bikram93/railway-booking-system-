@@ -183,7 +183,7 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 - Backend API runs at `http://127.0.0.1:8000` (Swagger docs at `http://localhost:8000/docs`).
-- **Seeded Data (`seed.py`):** Populates 22 Indian railway stations, 10 trains (with 5 coaches per train: `S1`, `S2`, `B1`, `B2`, `A1` = 320 seats/train, 3,200 total seats), 30 days of `TrainScheduleInventory`, and demo accounts:
+- **Seeded Data (`seed.py`):** Populates 22 Indian railway stations, 10 trains (with 5 coaches per train: `S1`, `S2`, `B1`, `B2`, `A1` = 320 seats/train, 3,200 total seats), 30 days of `TrainScheduleInventory`, saved passenger profiles (`me` & `wife` for `rahul@rail.in`), and demo accounts:
   - **Passenger:** `rahul@rail.in` / `user123`
   - **Admin:** `admin@rail.in` / `admin123`
 
@@ -213,7 +213,10 @@ npm run dev
      - **Test Card:** `4111 1111 1111 1111` (any future expiry, any 3-digit CVV)
      - FastAPI `/api/payments/razorpay/verify` cryptographically verifies the HMAC-SHA256 signature (`razorpay_order_id|razorpay_payment_id`) before marking seats `BOOKED` and booking `CONFIRMED`.
    - **Simulated UPI / Card (Local Dev Mode):** Offline fallback calling `/api/bookings/{pnr}/payment-callback` if Razorpay keys are not set in `backend/.env`.
-5. Verify post-booking features:
+5. **Test AI Booking Agent + Saved Passenger Profiles:**
+   - Click the floating **🤖 AI Booking Agent** button (bottom-right) and click **👥 Saved (2)** to view/manage profiles (`me`, `wife`, etc.).
+   - Click **✨ Sample ("me & wife")** (`"Book tomorrow's 12951 for me and my wife"`), click **Send**, review live `SL`/`3A`/`2A` availability chips, then click **🔒 Confirm, Lock Seat & Pay →** to lock both seats and launch payment with zero form typing.
+6. **Verify Post-Booking & Admin Features:**
    - Check live status via **Live PNR Status Enquiry** on the home tab.
    - Open **My Bookings** to test partial or full cancellation (triggering FIFO `RAC` → `CNF` / `WL` → `RAC` upgrades).
    - Log in as `admin@rail.in` / `admin123` and open **Admin Panel** to add trains, edit fares, or cancel a date run.
@@ -237,11 +240,12 @@ python test_chunk5.py
 # Razorpay 2-step order creation, HMAC-SHA256 verification & forged-signature rejection
 python test_razorpay.py
 
-# AI Booking Agent intent extraction, smart class pick, lock & Gemini tool loop
+# AI Booking Agent (Saved Profiles, smart class pick, lock & Gemini tool loop)
 python test_ai_agent.py
 
-# 100-concurrent-user Locust load test (with uvicorn running on port 8000)
-locust -f tests/load_test.py --headless -u 100 -r 25 -t 25s --host http://127.0.0.1:8000
+# 100-concurrent-user Locust load test + post-run double-booking check (backend running on port 8000)
+# PowerShell: $env:RAILWAY_DB_PATH="$PWD\railway.db"; locust -f tests/load_test.py --headless -u 100 -r 25 -t 25s --host http://127.0.0.1:8000
+RAILWAY_DB_PATH=./railway.db locust -f tests/load_test.py --headless -u 100 -r 25 -t 25s --host http://127.0.0.1:8000
 # Or interactive Locust UI via locustfile.py:
 locust -f locustfile.py --host http://127.0.0.1:8000
 ```
