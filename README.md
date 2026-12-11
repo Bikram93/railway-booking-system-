@@ -30,6 +30,7 @@ railway-booking-system/
 │   │   ├── main.py                         # FastAPI entry point, CORS, routers, /health & static dist mount
 │   │   ├── database.py                     # Async SQLite engine, WAL pragmas & session manager
 │   │   ├── core/
+│   │   │   ├── config.py                   # Loads .env settings (JWT & Razorpay Test Mode keys)
 │   │   │   └── security.py                 # Bcrypt hashing & JWT creation/verification
 │   │   ├── models/
 │   │   │   ├── __init__.py                 # Re-exports ORM models & enums
@@ -45,6 +46,7 @@ railway-booking-system/
 │   │   │       ├── auth.py                 # Register, login, /me profile
 │   │   │       ├── trains.py               # Station search & segment-based train availability
 │   │   │       ├── bookings.py             # Atomic seat lock, payment callback, PNR lookup, history & cancel
+│   │   │       ├── payments.py             # Razorpay Test Mode 2-step order & HMAC verification routes
 │   │   │       └── admin.py                # Admin train creation, fare updates & schedule cancellation
 │   │   └── services/
 │   │       ├── availability_service.py     # Segment overlap seat counting, fare calculation, RAC/WL status
@@ -58,6 +60,8 @@ railway-booking-system/
 │   ├── test_chunk3.py                      # Station autocomplete & train search verification script
 │   ├── test_chunk4.py                      # Atomic seat lock, payment callback & concurrency verification script
 │   ├── test_chunk5.py                      # PNR, cancellation FIFO upgrade & admin verification script
+│   ├── test_razorpay.py                    # Razorpay 2-step order & HMAC-SHA256 verification tests
+│   ├── .env.example                        # Environment variable template (Razorpay Test Mode & JWT)
 │   ├── requirements.txt
 │   └── railway.db                          # Auto-generated SQLite database (gitignored)
 │
@@ -113,7 +117,10 @@ railway-booking-system/
 | `GET` | `/api/trains/stations?q=...` | Search stations by code, name, or city (max 25) |
 | `GET` | `/api/trains/search` | Search direct trains for `source`, `destination`, and `travel_date` with live class availability |
 | `POST` | `/api/bookings/lock` | Atomically lock seats (5-min hold) and generate a 10-digit PNR |
-| `POST` | `/api/bookings/{pnr}/payment-callback` | Verify simulated payment and finalize booking status |
+| `GET` | `/api/payments/razorpay/config` | Check whether Razorpay Test Mode keys are configured |
+| `POST` | `/api/payments/razorpay/order` | *(Step 1)* Create a Razorpay Test Mode order for a `PENDING_PAYMENT` PNR |
+| `POST` | `/api/payments/razorpay/verify` | *(Step 2)* Verify Razorpay HMAC-SHA256 signature and confirm seats |
+| `POST` | `/api/bookings/{pnr}/payment-callback` | Simulated local-dev payment callback fallback |
 | `GET` | `/api/bookings/pnr/{pnr}` | Look up booking and passenger statuses by PNR |
 | `GET` | `/api/bookings/my-bookings` | Fetch authenticated user's booking history |
 | `POST` | `/api/bookings/{pnr}/cancel` | Cancel full ticket or selected passengers with FIFO RAC/WL auto-upgrade |
@@ -143,6 +150,8 @@ uvicorn app.main:app --reload --port 8000
 
 > **Seeded Data (`seed.py`):** Populates 22 Indian railway stations, 10 trains (with 5 coaches per train: `S1`, `S2`, `B1`, `B2`, `A1` = 320 seats/train, 3,200 total seats), 30 days of `TrainScheduleInventory`, and demo accounts (`admin@rail.in` / `admin123` and `rahul@rail.in` / `user123`).
 
+> **Razorpay Test Mode Setup:** Copy `backend/.env.example` to `backend/.env` and set `RAZORPAY_KEY_ID` (`rzp_test_...`) and `RAZORPAY_KEY_SECRET` from your Razorpay Dashboard (Test Mode). Seats are only marked `CONFIRMED` / `BOOKED` after `/api/payments/razorpay/verify` cryptographically verifies the `razorpay_order_id|razorpay_payment_id` HMAC-SHA256 signature.
+
 API docs are available at `http://localhost:8000/docs`.
 
 ### 2. Frontend Setup
@@ -163,6 +172,7 @@ From `backend/` (with the virtual environment activated):
 python test_chunk3.py
 python test_chunk4.py
 python test_chunk5.py
+python test_razorpay.py
 python test_setup.py
 
 # 100-concurrent-user Locust load test (with backend running on port 8000)
@@ -187,3 +197,4 @@ locust -f locustfile.py --host http://127.0.0.1:8000
 - [x] Admin train/schedule management (`admin.py`, `AdminDashboard.jsx`)
 - [x] 100-concurrent-user Locust load test (`tests/load_test.py`)
 - [x] Production static bundle serving & Nginx reverse proxy (`main.py`, `nginx.conf`)
+- [x] Razorpay Test Mode strict 2-step order & HMAC-SHA256 cryptographic payment verification (`payments.py`, `booking_engine.py`, `CheckoutModal.jsx`)

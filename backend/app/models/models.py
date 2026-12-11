@@ -151,6 +151,8 @@ class Booking(Base):
     total_fare: Mapped[float] = mapped_column(Float)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # 5-min lock expiry
     payment_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    razorpay_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    razorpay_signature: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     user: Mapped["User"] = relationship(back_populates="bookings")

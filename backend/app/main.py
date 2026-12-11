@@ -1,11 +1,20 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import auth, trains, bookings, admin
-from pathlib import Path
 from fastapi.staticfiles import StaticFiles
 
+from app.api.routes import auth, trains, bookings, payments, admin
+from app.database import ensure_booking_payment_columns
 
-app = FastAPI(title="IRCTC Railway Reservation API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await ensure_booking_payment_columns()
+    yield
+
+
+app = FastAPI(title="IRCTC Railway Reservation API", version="1.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -18,6 +27,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(trains.router)
 app.include_router(bookings.router)
+app.include_router(payments.router)
 app.include_router(admin.router)
 
 @app.get("/health")

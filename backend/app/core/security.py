@@ -1,9 +1,9 @@
-import os
 from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
 from passlib.context import CryptContext
+from app.core.config import get_jwt_secret
 
-SECRET_KEY = os.getenv("JWT_SECRET_KEY", "super-secret-railway-key-change-in-prod")
+SECRET_KEY = get_jwt_secret()
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
 

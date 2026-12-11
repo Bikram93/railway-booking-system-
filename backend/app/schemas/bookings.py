@@ -24,6 +24,25 @@ class PaymentCallbackRequest(BaseModel):
     transaction_ref: str = Field(..., min_length=4, max_length=64)
 
 
+class RazorpayOrderRequest(BaseModel):
+    pnr: str = Field(..., min_length=10, max_length=10)
+
+
+class RazorpayOrderResponse(BaseModel):
+    pnr: str
+    order_id: str
+    amount: int
+    currency: str
+    key_id: str
+
+
+class RazorpayVerifyRequest(BaseModel):
+    pnr: str = Field(..., min_length=10, max_length=10)
+    razorpay_order_id: str = Field(..., min_length=4, max_length=64)
+    razorpay_payment_id: str = Field(..., min_length=4, max_length=64)
+    razorpay_signature: str = Field(..., min_length=16, max_length=128)
+
+
 class PassengerOut(BaseModel):
     id: int
     name: str
@@ -47,6 +66,7 @@ class BookingResponse(BaseModel):
     total_fare: float
     locked_until: datetime | None
     payment_id: str | None
+    razorpay_order_id: str | None = None
     passengers: list[PassengerOut]
 
     class Config:

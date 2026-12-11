@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy import event
+from sqlalchemy import event, text
 
 DATABASE_URL = "sqlite+aiosqlite:///./railway.db"
 
@@ -31,3 +31,17 @@ class Base(DeclarativeBase):
 async def get_db():
     async with AsyncSessionLocal() as session:
         yield session
+
+
+async def ensure_booking_payment_columns():
+    """Idempotently add Razorpay columns to existing SQLite bookings tables."""
+    async with engine.begin() as conn:
+        cols = {
+            row[1]
+            for row in (await conn.execute(text("PRAGMA table_info(bookings)"))).fetchall()
+        }
+        if cols and "razorpay_order_id" not in cols:
+            await conn.execute(text("ALTER TABLE bookings ADD COLUMN razorpay_order_id VARCHAR(64)"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_bookings_razorpay_order_id ON bookings (razorpay_order_id)"))
+        if cols and "razorpay_signature" not in cols:
+            await conn.execute(text("ALTER TABLE bookings ADD COLUMN razorpay_signature VARCHAR(128)"))

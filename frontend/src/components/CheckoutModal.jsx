@@ -2,6 +2,24 @@ import { useState, useEffect } from "react";
 import axiosClient from "../api/axiosClient";
 import { useAuth } from "../context/AuthContext";
 
+function loadRazorpayScript() {
+  if (window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(Boolean(window.Razorpay)));
+      existing.addEventListener("error", () => resolve(false));
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 export default function CheckoutModal({ selection, onClose }) {
   const { user, openAuthModal } = useAuth();
   const [step, setStep] = useState("PASSENGERS"); // PASSENGERS -> PAYMENT -> RECEIPT
@@ -10,7 +28,8 @@ export default function CheckoutModal({ selection, onClose }) {
   ]);
   const [booking, setBooking] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(300);
-  const [paymentMethod, setPaymentMethod] = useState("UPI");
+  const [paymentMethod, setPaymentMethod] = useState("RAZORPAY_TEST");
+  const [razorpayConfigured, setRazorpayConfigured] = useState(null);
   const [upiId, setUpiId] = useState("rahul@okicici");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -20,11 +39,17 @@ export default function CheckoutModal({ selection, onClose }) {
     setPassengers([{ name: "", age: "", gender: "M", berth_preference: "LB" }]);
     setBooking(null);
     setSecondsLeft(300);
+    setPaymentMethod("RAZORPAY_TEST");
     setError("");
   }, [selection]);
 
   useEffect(() => {
     if (step !== "PAYMENT") return;
+    axiosClient
+      .get("/payments/razorpay/config")
+      .then(({ data }) => setRazorpayConfigured(Boolean(data?.configured)))
+      .catch(() => setRazorpayConfigured(false));
+
     const timer = setInterval(() => {
       setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
@@ -84,9 +109,76 @@ export default function CheckoutModal({ selection, onClose }) {
     }
   };
 
-  // Step 2: Simulate payment gateway callback & finalize ticket
+  // Step 2A: Strict 2-step Razorpay Test Mode verification flow
+  const handleRazorpayCheckout = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const sdkLoaded = await loadRazorpayScript();
+      if (!sdkLoaded) {
+        setError("Failed to load Razorpay Checkout SDK. Check internet connection or use Simulated Dev Mode.");
+        setLoading(false);
+        return;
+      }
+
+      // 2-Step Step 1: Create authenticated Razorpay order on backend
+      const { data: order } = await axiosClient.post("/payments/razorpay/order", {
+        pnr: booking.pnr,
+      });
+
+      const rzp = new window.Razorpay({
+        key: order.key_id,
+        amount: order.amount,
+        currency: order.currency,
+        name: "IRCTC Railway Portal (Test Mode)",
+        description: `PNR ${booking.pnr} • ${train.train_number} ${train.train_name}`,
+        order_id: order.order_id,
+        prefill: {
+          name: user?.full_name || "",
+          email: user?.email || "",
+        },
+        theme: { color: "#213d77" },
+        modal: {
+          ondismiss: () => setLoading(false),
+        },
+        // 2-Step Step 2: Cryptographically verify HMAC-SHA256 signature on backend
+        handler: async (rzpResponse) => {
+          try {
+            const { data: verified } = await axiosClient.post("/payments/razorpay/verify", {
+              pnr: booking.pnr,
+              razorpay_order_id: rzpResponse.razorpay_order_id,
+              razorpay_payment_id: rzpResponse.razorpay_payment_id,
+              razorpay_signature: rzpResponse.razorpay_signature,
+            });
+            setBooking(verified);
+            setStep("RECEIPT");
+          } catch (verifyErr) {
+            setError(verifyErr.response?.data?.detail || "Payment signature verification failed");
+          } finally {
+            setLoading(false);
+          }
+        },
+      });
+
+      rzp.on("payment.failed", (resp) => {
+        setError(resp?.error?.description || "Razorpay payment failed");
+        setLoading(false);
+      });
+      rzp.open();
+    } catch (err) {
+      setError(err.response?.data?.detail || "Could not initiate Razorpay Test Mode checkout");
+      setLoading(false);
+    }
+  };
+
+  // Step 2B: Complete payment (Razorpay 2-step or simulated local dev fallback)
   const handleCompletePayment = async (e) => {
     e.preventDefault();
+    if (paymentMethod === "RAZORPAY_TEST") {
+      await handleRazorpayCheckout();
+      return;
+    }
+
     setLoading(true);
     setError("");
     try {
@@ -223,10 +315,24 @@ export default function CheckoutModal({ selection, onClose }) {
               <label style={styles.payTab}>
                 <input
                   type="radio"
+                  checked={paymentMethod === "RAZORPAY_TEST"}
+                  onChange={() => setPaymentMethod("RAZORPAY_TEST")}
+                />{" "}
+                Razorpay Test Mode (2-Step HMAC Verified)
+                {razorpayConfigured === false && (
+                  <span style={{ fontSize: "11px", color: "#b45309", marginLeft: "6px" }}>
+                    (Needs keys in backend/.env)
+                  </span>
+                )}
+              </label>
+
+              <label style={{ ...styles.payTab, marginTop: "10px" }}>
+                <input
+                  type="radio"
                   checked={paymentMethod === "UPI"}
                   onChange={() => setPaymentMethod("UPI")}
                 />{" "}
-                UPI Instant Pay (GPay / PhonePe / BHIM)
+                Simulated UPI (Local Dev Mode)
               </label>
               {paymentMethod === "UPI" && (
                 <input
@@ -245,7 +351,7 @@ export default function CheckoutModal({ selection, onClose }) {
                   checked={paymentMethod === "CARD"}
                   onChange={() => setPaymentMethod("CARD")}
                 />{" "}
-                Credit / Debit Card (Test Mode)
+                Simulated Card (Local Dev Mode)
               </label>
             </div>
 
