@@ -133,7 +133,26 @@ railway-booking-system/
 
 ## Getting Started
 
-### 1. Backend Setup
+### 1. Environment Keys (Backend & Frontend)
+
+| Side | File | Keys Used | Purpose |
+| :--- | :--- | :--- | :--- |
+| **Backend** | `backend/.env` (copy from `backend/.env.example`) | `RAZORPAY_KEY_ID` (`rzp_test_...`), `RAZORPAY_KEY_SECRET`, `JWT_SECRET_KEY` | Creates Razorpay Test Mode orders, cryptographically verifies HMAC-SHA256 signatures, and signs JWT auth tokens. |
+| **Frontend** | *None required* (`frontend/src/api/axiosClient.js`) | Receives `key_id` + `order_id` dynamically from `POST /api/payments/razorpay/order` | **Never** store `RAZORPAY_KEY_SECRET` in React. Checkout.js uses the public `key_id` returned by the backend for each order. |
+
+**How to get free Razorpay Test Mode keys:**
+1. Sign up / log in at [Razorpay Dashboard](https://dashboard.razorpay.com/) and switch the top toggle to **Test Mode** (100% free, no KYC/setup fees).
+2. Go to **Account & Settings → API Keys → Generate Test Key** to get your `Key ID` (`rzp_test_...`) and `Key Secret`.
+3. Copy `backend/.env.example` to `backend/.env` and paste your keys:
+   ```env
+   RAZORPAY_KEY_ID=rzp_test_your_key_id
+   RAZORPAY_KEY_SECRET=your_test_key_secret
+   JWT_SECRET_KEY=super-secret-railway-key-change-in-prod
+   ```
+
+---
+
+### 2. Backend Setup & Run
 ```bash
 cd backend
 python -m venv venv
@@ -144,24 +163,40 @@ python -m venv venv
 # source venv/bin/activate
 
 pip install -r requirements.txt
+copy .env.example .env   # On macOS/Linux use: cp .env.example .env
 python seed.py
 uvicorn app.main:app --reload --port 8000
 ```
 
-> **Seeded Data (`seed.py`):** Populates 22 Indian railway stations, 10 trains (with 5 coaches per train: `S1`, `S2`, `B1`, `B2`, `A1` = 320 seats/train, 3,200 total seats), 30 days of `TrainScheduleInventory`, and demo accounts (`admin@rail.in` / `admin123` and `rahul@rail.in` / `user123`).
+- Backend API runs at `http://127.0.0.1:8000` (Swagger docs at `http://localhost:8000/docs`).
+- **Seeded Data (`seed.py`):** Populates 22 Indian railway stations, 10 trains (with 5 coaches per train: `S1`, `S2`, `B1`, `B2`, `A1` = 320 seats/train, 3,200 total seats), 30 days of `TrainScheduleInventory`, and demo accounts:
+  - **Passenger:** `rahul@rail.in` / `user123`
+  - **Admin:** `admin@rail.in` / `admin123`
 
-> **Razorpay Test Mode Setup:** Copy `backend/.env.example` to `backend/.env` and set `RAZORPAY_KEY_ID` (`rzp_test_...`) and `RAZORPAY_KEY_SECRET` from your Razorpay Dashboard (Test Mode). Seats are only marked `CONFIRMED` / `BOOKED` after `/api/payments/razorpay/verify` cryptographically verifies the `razorpay_order_id|razorpay_payment_id` HMAC-SHA256 signature.
+---
 
-API docs are available at `http://localhost:8000/docs`.
-
-### 2. Frontend Setup
+### 3. Frontend Setup & Run
+Open a second terminal:
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-- The Vite dev server runs at `http://localhost:5173` (or `5174` if `5173` is busy; both origins are enabled in `backend/app/main.py` CORS settings).
-- Production build: `npm run build`
+> **Windows PowerShell note:** If `npm` is blocked by execution policy (`npm.ps1 cannot be loaded`), use `npm.cmd install` and `npm.cmd run dev`.
+
+- Vite dev server runs at `http://localhost:5173` (or `5174` if `5173` is busy; both origins are enabled in `backend/app/main.py` CORS settings).
+- Production build: `npm run build` (or `npm.cmd run build`).
+
+---
+
+### 4. End-to-End Booking & Razorpay Test Flow
+1. Open `http://localhost:5173` (or `5174`) and log in as `rahul@rail.in` / `user123` (or register a new account).
+2. Search a route (e.g. `SBC` → `NDLS`, today's date) and click any available class card (`SL`, `3A`, `2A`).
+3. Enter passenger details and click **Lock Seats & Pay →** (`POST /api/bookings/lock` holds seats for 5 minutes with status `PENDING_PAYMENT`).
+4. In Checkout:
+   - **Razorpay Test Mode (2-Step HMAC Verified):** Opens Razorpay Checkout.js using `key_id` + `order_id` from `/api/payments/razorpay/order`; complete payment with Razorpay test credentials (e.g. test UPI `success@razorpay` or any Razorpay test card). Backend `/api/payments/razorpay/verify` verifies the HMAC-SHA256 signature before marking seats `BOOKED` and booking `CONFIRMED`.
+   - **Simulated UPI / Card (Local Dev Mode):** Offline fallback calling `/api/bookings/{pnr}/payment-callback` if Razorpay keys are not set in `backend/.env`.
+5. Check live status via **Live PNR Status Enquiry**, cancel passengers in **My Bookings** (triggering FIFO `RAC` → `CNF` / `WL` → `RAC` upgrades), or log in as `admin@rail.in` / `admin123` to manage trains and schedules in **Admin Panel**.
 
 ---
 
