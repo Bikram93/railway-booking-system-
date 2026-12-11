@@ -44,12 +44,13 @@ railway-booking-system/
 │   │   │   └── routes/
 │   │   │       ├── auth.py                 # Register, login, /me profile
 │   │   │       ├── trains.py               # Station search & segment-based train availability
-│   │   │       ├── bookings.py             # Atomic seat lock, payment callback & PNR lookup
+│   │   │       ├── bookings.py             # Atomic seat lock, payment callback, PNR lookup, history & cancel
 │   │   │       ├── payments.py             # [Placeholder] Payment verification & webhook
-│   │   │       └── admin.py                # [Placeholder] Train & schedule management
+│   │   │       └── admin.py                # Admin train creation, fare updates & schedule cancellation
 │   │   └── services/
 │   │       ├── availability_service.py     # Segment overlap seat counting, fare calculation, RAC/WL status
 │   │       ├── booking_engine.py           # Concurrency-safe seat lock, PNR generation & RAC/WL allocation
+│   │       ├── cancellation_service.py     # Full/partial cancellation & FIFO RAC/WL auto-upgrade engine
 │   │       └── pnr_generator.py            # [Placeholder] Dedicated PNR generator helper
 │   ├── tests/
 │   │   └── load_test.py                    # [Placeholder] Locust 100-concurrent-user load test
@@ -57,6 +58,7 @@ railway-booking-system/
 │   ├── test_setup.py                       # Auth & DB seed verification script
 │   ├── test_chunk3.py                      # Station autocomplete & train search verification script
 │   ├── test_chunk4.py                      # Atomic seat lock, payment callback & concurrency verification script
+│   ├── test_chunk5.py                      # PNR, cancellation FIFO upgrade & admin verification script
 │   ├── requirements.txt
 │   └── railway.db                          # Auto-generated SQLite database (gitignored)
 │
@@ -66,7 +68,7 @@ railway-booking-system/
     ├── vite.config.js                      # Vite config (dev server on port 5173)
     └── src/
         ├── main.jsx                        # React root mount
-        ├── App.jsx                         # App shell with Navbar, TrainSearchPage, CheckoutModal & AuthModal
+        ├── App.jsx                         # App shell with Navbar tabs, Search/PNR, MyBookings, Admin & Modals
         ├── api/
         │   └── axiosClient.js              # Axios instance (http://localhost:8000/api) + JWT interceptors
         ├── context/
@@ -74,6 +76,7 @@ railway-booking-system/
         ├── components/
         │   ├── AuthModal.jsx               # Login / Register modal
         │   ├── CheckoutModal.jsx           # 3-step passenger, simulated payment & receipt modal
+        │   ├── PnrEnquiryWidget.jsx        # Live 10-digit PNR status enquiry card
         │   ├── StationAutocomplete.jsx     # Debounced/live station search dropdown
         │   ├── TrainSearchPage.jsx         # Train search, class filter tabs (SL, 3A, 2A), fare/status cards
         │   ├── Navbar.jsx                  # [Placeholder]
@@ -85,7 +88,8 @@ railway-booking-system/
             ├── SearchResults.jsx           # [Placeholder]
             ├── BookingCheckout.jsx         # [Placeholder]
             ├── MyBookings.jsx              # [Placeholder]
-            └── AdminDashboard.jsx          # [Placeholder]
+            ├── MyBookingsPage.jsx          # User booking history with full/partial ticket cancellation
+            └── AdminDashboard.jsx          # Admin panel to add trains, edit fares & cancel date runs
 ```
 
 ---
@@ -118,6 +122,12 @@ railway-booking-system/
 | `POST` | `/api/bookings/lock` | Atomically lock seats (5-min hold) and generate a 10-digit PNR |
 | `POST` | `/api/bookings/{pnr}/payment-callback` | Verify simulated payment and finalize booking status |
 | `GET` | `/api/bookings/pnr/{pnr}` | Look up booking and passenger statuses by PNR |
+| `GET` | `/api/bookings/my-bookings` | Fetch authenticated user's booking history |
+| `POST` | `/api/bookings/{pnr}/cancel` | Cancel full ticket or selected passengers with FIFO RAC/WL auto-upgrade |
+| `GET` | `/api/admin/trains` | *(Admin)* List all trains |
+| `POST` | `/api/admin/trains` | *(Admin)* Create a new train with coaches, seats & 30-day inventory |
+| `PATCH` | `/api/admin/trains/{train_id}/fare` | *(Admin)* Update base fare per km |
+| `DELETE` | `/api/admin/trains/{train_id}/schedule/{travel_date}` | *(Admin)* Cancel train run on a date and cancel affected PNRs |
 
 ---
 
@@ -138,8 +148,7 @@ python seed.py
 uvicorn app.main:app --reload --port 8000
 ```
 
-> **Seeded Data (`seed.py`):** Populates 22 Indian railway stations, 10 trains (with 5 coaches per train: `S1`, `S2`, `B1`, `B2`, `A1` = 320 seats/train, 3,200 total seats), and 30 days of `TrainScheduleInventory`.
-> Note: Seeded demo users in `seed.py` use placeholder password strings (`hashed_admin_pw` / `hashed_user_pw`), so register a new user via the UI or `POST /api/auth/register` to log in.
+> **Seeded Data (`seed.py`):** Populates 22 Indian railway stations, 10 trains (with 5 coaches per train: `S1`, `S2`, `B1`, `B2`, `A1` = 320 seats/train, 3,200 total seats), 30 days of `TrainScheduleInventory`, and demo accounts (`admin@rail.in` / `admin123` and `rahul@rail.in` / `user123`).
 
 API docs are available at `http://localhost:8000/docs`.
 
@@ -160,6 +169,7 @@ From `backend/` (with the virtual environment activated):
 ```bash
 python test_chunk3.py
 python test_chunk4.py
+python test_chunk5.py
 python test_setup.py
 ```
 
@@ -167,7 +177,7 @@ python test_setup.py
 
 ## Roadmap (Remaining Placeholders)
 - [x] Atomic seat lock, PNR generation, RAC/WL allocation, and simulated payment checkout (`bookings.py`, `booking_engine.py`, `CheckoutModal.jsx`)
-- [ ] Ticket cancellation & RAC/WL auto-upgrade (`bookings.py`, `booking_engine.py`)
-- [ ] Booking history & cancellation UI (`MyBookings.jsx`)
-- [ ] Admin train/schedule management (`admin.py`, `AdminDashboard.jsx`)
+- [x] Ticket cancellation & RAC/WL auto-upgrade (`bookings.py`, `cancellation_service.py`)
+- [x] Live PNR enquiry, booking history & cancellation UI (`PnrEnquiryWidget.jsx`, `MyBookingsPage.jsx`)
+- [x] Admin train/schedule management (`admin.py`, `AdminDashboard.jsx`)
 - [ ] 100-concurrent-user Locust load test (`tests/load_test.py`)

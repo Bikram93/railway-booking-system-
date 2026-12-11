@@ -8,20 +8,6 @@ from app.models import (
 )
 from app.core.security import hash_password
 
-# Inside seed_database():
-admin = User(
-    full_name="IRCTC Admin",
-    email="admin@rail.in",
-    hashed_password=hash_password("admin123"),
-    is_admin=True,
-)
-demo_user = User(
-    full_name="Rahul Sharma",
-    email="rahul@rail.in",
-    hashed_password=hash_password("user123"),
-    is_admin=False,
-)
-
 
 STATIONS_DATA = [
     ("SBC", "KSR Bengaluru City Jn", "Bengaluru"),
@@ -141,8 +127,18 @@ async def seed_database():
 
     async with AsyncSessionLocal() as session:
         # 1. Seed Demo Users
-        admin = User(full_name="IRCTC Admin", email="admin@rail.in", hashed_password="hashed_admin_pw", is_admin=True)
-        demo_user = User(full_name="Rahul Sharma", email="rahul@rail.in", hashed_password="hashed_user_pw", is_admin=False)
+        admin = User(
+            full_name="IRCTC Admin",
+            email="admin@rail.in",
+            hashed_password=hash_password("admin123"),
+            is_admin=True,
+        )
+        demo_user = User(
+            full_name="Rahul Sharma",
+            email="rahul@rail.in",
+            hashed_password=hash_password("user123"),
+            is_admin=False,
+        )
         session.add_all([admin, demo_user])
 
         # 2. Seed Stations
