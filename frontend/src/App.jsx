@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import AuthModal from "./components/AuthModal";
+import CheckoutModal from "./components/CheckoutModal";
 import TrainSearchPage from "./components/TrainSearchPage";
 
 function Navbar() {
@@ -22,15 +24,17 @@ function Navbar() {
 }
 
 export default function App() {
+  const [selectedBooking, setSelectedBooking] = useState(null);
+
   return (
     <AuthProvider>
       <Navbar />
-      <AuthModal />
-      <TrainSearchPage
-        onSelectBooking={(selection) =>
-          alert(`Selected ${selection.train.train_name} (${selection.selectedClass.coach_class}) - Ready for Chunk 4 Booking!`)
-        }
+      <TrainSearchPage onSelectBooking={setSelectedBooking} />
+      <CheckoutModal
+        selection={selectedBooking}
+        onClose={() => setSelectedBooking(null)}
       />
+      <AuthModal />
     </AuthProvider>
   );
 }

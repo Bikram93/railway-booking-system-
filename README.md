@@ -37,24 +37,26 @@ railway-booking-system/
 │   │   ├── schemas/
 │   │   │   ├── __init__.py
 │   │   │   ├── auth.py                     # Register, login, user, and token schemas
+│   │   │   ├── bookings.py                 # Seat lock, payment callback, and PNR response schemas
 │   │   │   └── trains.py                   # Station autocomplete & train search availability schemas
 │   │   ├── api/
 │   │   │   ├── deps.py                     # OAuth2 JWT dependency & admin role guard
 │   │   │   └── routes/
 │   │   │       ├── auth.py                 # Register, login, /me profile
 │   │   │       ├── trains.py               # Station search & segment-based train availability
-│   │   │       ├── bookings.py             # [Placeholder] Atomic booking, PNR lookup, cancellation
+│   │   │       ├── bookings.py             # Atomic seat lock, payment callback & PNR lookup
 │   │   │       ├── payments.py             # [Placeholder] Payment verification & webhook
 │   │   │       └── admin.py                # [Placeholder] Train & schedule management
 │   │   └── services/
 │   │       ├── availability_service.py     # Segment overlap seat counting, fare calculation, RAC/WL status
-│   │       ├── booking_engine.py           # [Placeholder] Concurrency-safe seat lock & RAC/WL allocation
-│   │       └── pnr_generator.py            # [Placeholder] Unique 10-digit PNR generator
+│   │       ├── booking_engine.py           # Concurrency-safe seat lock, PNR generation & RAC/WL allocation
+│   │       └── pnr_generator.py            # [Placeholder] Dedicated PNR generator helper
 │   ├── tests/
 │   │   └── load_test.py                    # [Placeholder] Locust 100-concurrent-user load test
 │   ├── seed.py                             # Seeds 22 stations, 10 trains, 3,200 seats, 30-day inventory
 │   ├── test_setup.py                       # Auth & DB seed verification script
 │   ├── test_chunk3.py                      # Station autocomplete & train search verification script
+│   ├── test_chunk4.py                      # Atomic seat lock, payment callback & concurrency verification script
 │   ├── requirements.txt
 │   └── railway.db                          # Auto-generated SQLite database (gitignored)
 │
@@ -64,13 +66,14 @@ railway-booking-system/
     ├── vite.config.js                      # Vite config (dev server on port 5173)
     └── src/
         ├── main.jsx                        # React root mount
-        ├── App.jsx                         # App shell with Navbar, AuthModal & TrainSearchPage
+        ├── App.jsx                         # App shell with Navbar, TrainSearchPage, CheckoutModal & AuthModal
         ├── api/
         │   └── axiosClient.js              # Axios instance (http://localhost:8000/api) + JWT interceptors
         ├── context/
         │   └── AuthContext.jsx             # Global session state (sessionStorage) & auth modal state
         ├── components/
         │   ├── AuthModal.jsx               # Login / Register modal
+        │   ├── CheckoutModal.jsx           # 3-step passenger, simulated payment & receipt modal
         │   ├── StationAutocomplete.jsx     # Debounced/live station search dropdown
         │   ├── TrainSearchPage.jsx         # Train search, class filter tabs (SL, 3A, 2A), fare/status cards
         │   ├── Navbar.jsx                  # [Placeholder]
@@ -98,8 +101,10 @@ railway-booking-system/
 - **ORM Schema** (`backend/app/models/models.py`):
   - **Classes:** `SL` (Sleeper), `3A` (3-Tier AC), `2A` (2-Tier AC)
   - **Berths:** `LB`, `MB`, `UB`, `SL`, `SU`
-  - **Booking Lifecycle:** `PENDING_PAYMENT` (5-min hold via `expires_at`), `CONFIRMED`, `RAC`, `WAITLIST`, `CANCELLED`, `EXPIRED`
+  - **Booking Lifecycle:** `PENDING_PAYMENT` (5-min hold via `locked_until`), `CONFIRMED`, `RAC`, `WAITLIST`, `CANCELLED`, `EXPIRED`
+  - **Seat Lock Lifecycle:** `LOCKED` (5-min hold), `BOOKED` (post-payment), `RELEASED` (expired)
   - **Segment-Aware Availability** (`backend/app/services/availability_service.py`): Checks overlapping `(from_stop_seq, to_stop_seq)` segments for `CONFIRMED`, `RAC`, and unexpired `PENDING_PAYMENT` bookings, calculates dynamic class fares (`SL: 1.0x`, `3A: 2.6x`, `2A: 3.8x`, rounded to ₹5, min ₹50), and computes `AVL`, `RAC`, `WL`, or `REGRET` labels.
+  - **Atomic Seat Locking & Booking Engine** (`backend/app/services/booking_engine.py`): Executes `BEGIN IMMEDIATE` inside an atomic SQLAlchemy transaction to prevent double-booking under concurrency, generates unique 10-digit PNRs, allocates requested berth preferences (`LB`, `MB`, `UB`, `SL`, `SU`) before falling back to `RAC` / `WL` / `409 REGRET`, and finalizes bookings on payment callback (`CheckoutModal.jsx` 3-step passenger → simulated payment → e-ticket receipt flow).
 
 ### Active API Routes
 | Method | Endpoint | Description |
@@ -110,6 +115,9 @@ railway-booking-system/
 | `GET` | `/api/auth/me` | Fetch authenticated user profile |
 | `GET` | `/api/trains/stations?q=...` | Search stations by code, name, or city (max 25) |
 | `GET` | `/api/trains/search` | Search direct trains for `source`, `destination`, and `travel_date` with live class availability |
+| `POST` | `/api/bookings/lock` | Atomically lock seats (5-min hold) and generate a 10-digit PNR |
+| `POST` | `/api/bookings/{pnr}/payment-callback` | Verify simulated payment and finalize booking status |
+| `GET` | `/api/bookings/pnr/{pnr}` | Look up booking and passenger statuses by PNR |
 
 ---
 
@@ -151,14 +159,15 @@ npm run dev
 From `backend/` (with the virtual environment activated):
 ```bash
 python test_chunk3.py
+python test_chunk4.py
 python test_setup.py
 ```
 
 ---
 
 ## Roadmap (Remaining Placeholders)
-- [ ] Atomic seat lock, passenger booking, PNR generation, and cancellation (`bookings.py`, `booking_engine.py`, `pnr_generator.py`)
-- [ ] Payment verification / mock gateway (`payments.py`, `BookingCheckout.jsx`)
+- [x] Atomic seat lock, PNR generation, RAC/WL allocation, and simulated payment checkout (`bookings.py`, `booking_engine.py`, `CheckoutModal.jsx`)
+- [ ] Ticket cancellation & RAC/WL auto-upgrade (`bookings.py`, `booking_engine.py`)
 - [ ] Booking history & cancellation UI (`MyBookings.jsx`)
 - [ ] Admin train/schedule management (`admin.py`, `AdminDashboard.jsx`)
 - [ ] 100-concurrent-user Locust load test (`tests/load_test.py`)

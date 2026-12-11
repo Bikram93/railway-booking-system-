@@ -27,6 +27,11 @@ class BookingStatus(str, enum.Enum):
     CANCELLED = "CANCELLED"
     EXPIRED = "EXPIRED"
 
+class SeatLockStatus(str, enum.Enum):
+    LOCKED = "LOCKED"
+    BOOKED = "BOOKED"
+    RELEASED = "RELEASED"
+
 class User(Base):
     __tablename__ = "users"
 
@@ -139,7 +144,8 @@ class Booking(Base):
     coach_class: Mapped[CoachClass] = mapped_column(Enum(CoachClass))
     status: Mapped[BookingStatus] = mapped_column(Enum(BookingStatus), default=BookingStatus.PENDING_PAYMENT)
     total_fare: Mapped[float] = mapped_column(Float)
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # 5-min hold
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # 5-min lock expiry
+    payment_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     user: Mapped["User"] = relationship(back_populates="bookings")
@@ -165,6 +171,10 @@ class Passenger(Base):
     to_stop_seq: Mapped[int] = mapped_column(Integer)
     current_status: Mapped[str] = mapped_column(String(20))  # e.g., "CNF/B1/24/LB", "RAC/3", "WL/5"
     waitlist_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    seat_lock_status: Mapped[SeatLockStatus] = mapped_column(
+        Enum(SeatLockStatus), default=SeatLockStatus.LOCKED
+    )
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     booking: Mapped["Booking"] = relationship(back_populates="passengers")
     seat: Mapped["Seat | None"] = relationship()

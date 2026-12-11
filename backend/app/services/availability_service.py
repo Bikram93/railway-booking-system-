@@ -57,7 +57,7 @@ async def get_segment_availability(
                     Booking.status.in_([BookingStatus.CONFIRMED, BookingStatus.RAC]),
                     and_(
                         Booking.status == BookingStatus.PENDING_PAYMENT,
-                        Booking.expires_at > now,
+                        Booking.locked_until > now,
                     ),
                 ),
             )
@@ -75,7 +75,15 @@ async def get_segment_availability(
             })
             continue
 
-        # 3. If physical seats are 0, count active RAC and WL passengers
+        # 3. If physical seats are 0, count active RAC and WL passengers (including unexpired holds)
+        active_queue_filter = or_(
+            Booking.status.in_([BookingStatus.CONFIRMED, BookingStatus.RAC, BookingStatus.WAITLIST]),
+            and_(
+                Booking.status == BookingStatus.PENDING_PAYMENT,
+                Booking.locked_until > now,
+            ),
+        )
+
         rac_count_stmt = (
             select(func.count(Passenger.id))
             .join(Booking, Passenger.booking_id == Booking.id)
@@ -83,7 +91,8 @@ async def get_segment_availability(
                 Booking.train_id == train_id,
                 Booking.travel_date == travel_date,
                 Booking.coach_class == inv.coach_class,
-                Booking.status == BookingStatus.RAC,
+                Passenger.current_status.like("RAC/%"),
+                active_queue_filter,
             )
         )
         rac_used = (await db.execute(rac_count_stmt)).scalar() or 0
@@ -106,7 +115,8 @@ async def get_segment_availability(
                 Booking.train_id == train_id,
                 Booking.travel_date == travel_date,
                 Booking.coach_class == inv.coach_class,
-                Booking.status == BookingStatus.WAITLIST,
+                Passenger.current_status.like("WL/%"),
+                active_queue_filter,
             )
         )
         wl_used = (await db.execute(wl_count_stmt)).scalar() or 0
