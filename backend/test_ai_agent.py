@@ -56,7 +56,7 @@ def test_ai_booking_agent():
         client = TestClient(app)
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
 
-        # 0. Auth guard
+        # 0. Auth guard & Saved Passenger Profile CRUD
         unauth = client.post("/api/ai/chat", json={"message": "Book Mumbai Rajdhani tomorrow"})
         assert unauth.status_code == 401
 
@@ -66,6 +66,48 @@ def test_ai_booking_agent():
         )
         assert login.status_code == 200, login.text
         headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        saved_list = client.get("/api/passengers/saved", headers=headers)
+        assert saved_list.status_code == 200, saved_list.text
+        labels = [p["label"] for p in saved_list.json()]
+        assert "me" in labels and "wife" in labels
+
+        # Upsert & delete a temporary 'friend' profile
+        up_res = client.post(
+            "/api/passengers/saved",
+            headers=headers,
+            json={"label": "friend", "name": "Karan", "age": 29, "gender": "M", "default_berth_preference": "SL"},
+        )
+        assert up_res.status_code == 200, up_res.text
+        del_res = client.delete(f"/api/passengers/saved/{up_res.json()['id']}", headers=headers)
+        assert del_res.status_code == 200, del_res.text
+        print("OK Saved Passenger Profile CRUD passed")
+
+        # 0B. One-sentence booking using Saved Passenger Profiles ("Book tomorrow's 12951 for me and my wife")
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "", "OPENAI_API_KEY": "", "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": ""}):
+            sp_chat = client.post(
+                "/api/ai/chat",
+                headers=headers,
+                json={"message": "Book tomorrow's 12951 for me and my wife"},
+            )
+            assert sp_chat.status_code == 200, sp_chat.text
+            sp_body = sp_chat.json()
+            assert sp_body["action"]["type"] == "CONFIRM_ITINERARY"
+            sp_it = sp_body["action"]["pending_itinerary"]
+            assert sp_it["train_number"] == "12951"
+            assert [p["name"] for p in sp_it["passengers"]] == ["Rahul Sharma", "Ananya Sharma"]
+            print("OK One-sentence saved profile resolution ('me and my wife') passed")
+
+            # Missing profile prompt ('father')
+            miss_chat = client.post(
+                "/api/ai/chat",
+                headers=headers,
+                json={"message": "Book tomorrow's 12951 for me and my father"},
+            )
+            assert miss_chat.status_code == 200
+            assert "father" in miss_chat.json()["reply"].lower()
+            assert miss_chat.json()["action"]["type"] == "NONE"
+            print("OK Missing saved profile prompt passed")
 
         # 1. Natural language request -> Intent extraction + live availability check (NO lock yet)
         with patch.dict(os.environ, {"GEMINI_API_KEY": "", "OPENAI_API_KEY": "", "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": ""}):

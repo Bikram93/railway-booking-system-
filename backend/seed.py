@@ -4,7 +4,7 @@ from sqlalchemy import select
 from app.database import engine, Base, AsyncSessionLocal
 from app.models import (
     User, Station, Train, TrainRoute, Coach, Seat,
-    TrainScheduleInventory, CoachClass, BerthType
+    TrainScheduleInventory, SavedPassenger, CoachClass, BerthType
 )
 from app.core.security import hash_password
 
@@ -140,6 +140,27 @@ async def seed_database():
             is_admin=False,
         )
         session.add_all([admin, demo_user])
+        await session.flush()
+
+        # Saved Passenger Profiles for one-sentence AI bookings
+        session.add_all([
+            SavedPassenger(
+                user_id=demo_user.id,
+                label="me",
+                name="Rahul Sharma",
+                age=28,
+                gender="M",
+                default_berth_preference=BerthType.LB,
+            ),
+            SavedPassenger(
+                user_id=demo_user.id,
+                label="wife",
+                name="Ananya Sharma",
+                age=26,
+                gender="F",
+                default_berth_preference=BerthType.LB,
+            ),
+        ])
 
         # 2. Seed Stations
         station_map: dict[str, Station] = {}

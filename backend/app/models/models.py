@@ -43,6 +43,9 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     bookings: Mapped[list["Booking"]] = relationship(back_populates="user")
+    saved_passengers: Mapped[list["SavedPassenger"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 class Station(Base):
     __tablename__ = "stations"
@@ -185,4 +188,23 @@ class Passenger(Base):
 
     booking: Mapped["Booking"] = relationship(back_populates="passengers")
     seat: Mapped["Seat | None"] = relationship()
+
+
+class SavedPassenger(Base):
+    """Reusable passenger profile (e.g., 'me', 'wife', 'father') for one-sentence AI bookings."""
+    __tablename__ = "saved_passengers"
+    __table_args__ = (
+        UniqueConstraint("user_id", "label", name="uq_user_saved_pax_label"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    label: Mapped[str] = mapped_column(String(40))  # e.g., "me", "wife", "father"
+    name: Mapped[str] = mapped_column(String(100))
+    age: Mapped[int] = mapped_column(Integer)
+    gender: Mapped[str] = mapped_column(String(10))
+    default_berth_preference: Mapped[BerthType | None] = mapped_column(Enum(BerthType), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    user: Mapped["User"] = relationship(back_populates="saved_passengers")
 

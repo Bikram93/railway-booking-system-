@@ -1,25 +1,73 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import axiosClient from "../api/axiosClient";
 import { useAuth } from "../context/AuthContext";
 import { launchRazorpayPayment } from "../utils/razorpayCheckout";
 
-const SAMPLE_PROMPT =
-  "Book a 3AC lower berth ticket on Mumbai Rajdhani for tomorrow for Rahul, 28, Male";
+const SAMPLE_PROMPT = "Book tomorrow's 12951 for me and my wife";
 
 export default function AiBookingAssistant({ onPaymentReady, onBookingConfirmed }) {
   const { user, openAuthModal } = useAuth();
   const [open, setOpen] = useState(false);
+  const [showProfiles, setShowProfiles] = useState(false);
+  const [savedProfiles, setSavedProfiles] = useState([]);
+  const [newProfile, setNewProfile] = useState({
+    label: "father",
+    name: "",
+    age: "",
+    gender: "M",
+    default_berth_preference: "LB",
+  });
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState([
     {
       role: "assistant",
       content:
-        "Hi! Tell me your journey and passenger details naturally (or upload/paste a CSV list) — I'll check live availability across SL, 3A, and 2A, lock the fastest confirmed seat, and launch Razorpay checkout.",
+        "Hi! Try 'Book tomorrow's 12951 for me and my wife' or enter passenger details / paste CSV — I'll check live availability, lock seats, and launch Razorpay checkout.",
     },
   ]);
   const [pendingItinerary, setPendingItinerary] = useState(null);
   const [lastAvailability, setLastAvailability] = useState(null);
   const [loading, setLoading] = useState(false);
+
+  const loadSavedProfiles = async () => {
+    if (!user) return;
+    try {
+      const { data } = await axiosClient.get("/passengers/saved");
+      setSavedProfiles(data);
+    } catch {
+      setSavedProfiles([]);
+    }
+  };
+
+  useEffect(() => {
+    if (open && user) {
+      loadSavedProfiles();
+    }
+  }, [open, user]);
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    if (!user) {
+      openAuthModal();
+      return;
+    }
+    try {
+      await axiosClient.post("/passengers/saved", {
+        ...newProfile,
+        age: Number(newProfile.age),
+        default_berth_preference: newProfile.default_berth_preference || null,
+      });
+      setNewProfile({ label: "", name: "", age: "", gender: "M", default_berth_preference: "LB" });
+      loadSavedProfiles();
+    } catch (err) {
+      alert(err.response?.data?.detail || "Could not save passenger profile");
+    }
+  };
+
+  const handleDeleteProfile = async (id) => {
+    await axiosClient.delete(`/passengers/saved/${id}`);
+    loadSavedProfiles();
+  };
 
   const sendMessage = async (textToSend, confirmBooking = false) => {
     const trimmed = textToSend.trim();
@@ -137,13 +185,74 @@ export default function AiBookingAssistant({ onPaymentReady, onBookingConfirmed 
               onClick={() => setInput(SAMPLE_PROMPT)}
               style={styles.sampleBtn}
             >
-              ✨ Try Sample Prompt
+              ✨ Sample ("me & wife")
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowProfiles((v) => !v)}
+              style={styles.uploadLabel}
+            >
+              👥 Saved ({savedProfiles.length})
             </button>
             <label style={styles.uploadLabel}>
-              📄 Paste/Upload CSV
+              📄 CSV
               <input type="file" accept=".txt,.csv" onChange={handleFileUpload} style={{ display: "none" }} />
             </label>
           </div>
+
+          {showProfiles && (
+            <div style={styles.profileDrawer}>
+              <div style={{ fontSize: "11px", fontWeight: "bold", marginBottom: "6px", color: "#213d77" }}>
+                Saved Passenger Profiles (use aliases like "me", "wife", "father" in chat):
+              </div>
+              {savedProfiles.map((p) => (
+                <div key={p.id} style={styles.profileRow}>
+                  <span>
+                    <strong>{p.label}</strong>: {p.name} ({p.age}/{p.gender}{p.default_berth_preference ? `, ${p.default_berth_preference}` : ""})
+                  </span>
+                  <button type="button" onClick={() => handleDeleteProfile(p.id)} style={styles.delProfBtn}>
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <form onSubmit={handleSaveProfile} style={styles.profileForm}>
+                <input
+                  placeholder="label (wife)"
+                  required
+                  value={newProfile.label}
+                  onChange={(e) => setNewProfile({ ...newProfile, label: e.target.value })}
+                  style={{ ...styles.profInput, width: "68px" }}
+                />
+                <input
+                  placeholder="Full Name"
+                  required
+                  value={newProfile.name}
+                  onChange={(e) => setNewProfile({ ...newProfile, name: e.target.value })}
+                  style={{ ...styles.profInput, flex: 1 }}
+                />
+                <input
+                  type="number"
+                  placeholder="Age"
+                  min={1}
+                  max={120}
+                  required
+                  value={newProfile.age}
+                  onChange={(e) => setNewProfile({ ...newProfile, age: e.target.value })}
+                  style={{ ...styles.profInput, width: "44px" }}
+                />
+                <select
+                  value={newProfile.gender}
+                  onChange={(e) => setNewProfile({ ...newProfile, gender: e.target.value })}
+                  style={styles.profInput}
+                >
+                  <option value="M">M</option>
+                  <option value="F">F</option>
+                  <option value="O">O</option>
+                </select>
+                <button type="submit" style={styles.saveProfBtn}>Save</button>
+              </form>
+            </div>
+          )}
 
           <div style={styles.chatBody}>
             {messages.map((m, idx) => (
@@ -280,6 +389,37 @@ const styles = {
     fontSize: "11px",
     padding: "4px 8px",
     borderRadius: "6px",
+    cursor: "pointer",
+    fontWeight: "bold",
+  },
+  profileDrawer: {
+    background: "#f8fafc",
+    borderBottom: "1px solid #e2e8f0",
+    padding: "8px 10px",
+    maxHeight: "170px",
+    overflowY: "auto",
+  },
+  profileRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    fontSize: "11px",
+    background: "#fff",
+    padding: "4px 6px",
+    borderRadius: "4px",
+    border: "1px solid #e2e8f0",
+    marginBottom: "4px",
+  },
+  delProfBtn: { background: "none", border: "none", color: "#dc2626", cursor: "pointer", fontSize: "11px" },
+  profileForm: { display: "flex", gap: "4px", marginTop: "6px" },
+  profInput: { padding: "4px 6px", fontSize: "11px", border: "1px solid #cbd5e1", borderRadius: "4px" },
+  saveProfBtn: {
+    background: "#213d77",
+    color: "#fff",
+    border: "none",
+    borderRadius: "4px",
+    padding: "4px 8px",
+    fontSize: "11px",
     cursor: "pointer",
     fontWeight: "bold",
   },

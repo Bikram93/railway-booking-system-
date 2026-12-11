@@ -40,6 +40,7 @@ railway-booking-system/
 │   │   │   ├── ai.py                       # AI Booking Agent chat & action payload schemas
 │   │   │   ├── auth.py                     # Register, login, user, and token schemas
 │   │   │   ├── bookings.py                 # Seat lock, payment callback, and PNR response schemas
+│   │   │   ├── passengers.py               # Saved passenger profile schemas
 │   │   │   └── trains.py                   # Station autocomplete & train search availability schemas
 │   │   ├── api/
 │   │   │   ├── deps.py                     # OAuth2 JWT dependency & admin role guard
@@ -47,11 +48,12 @@ railway-booking-system/
 │   │   │       ├── auth.py                 # Register, login, /me profile
 │   │   │       ├── trains.py               # Station search & segment-based train availability
 │   │   │       ├── bookings.py             # Atomic seat lock, payment callback, PNR lookup, history & cancel
+│   │   │       ├── passengers.py           # Saved passenger profile CRUD routes
 │   │   │       ├── payments.py             # Razorpay Test Mode 2-step order & HMAC verification routes
 │   │   │       ├── admin.py                # Admin train creation, fare updates & schedule cancellation
 │   │   │       └── ai.py                   # Natural-language AI Booking Agent chat endpoint
 │   │   └── services/
-│   │       ├── ai_booking_agent.py         # Tool-calling AI agent (Gemini + local NLP fallback)
+│   │       ├── ai_booking_agent.py         # Tool-calling AI agent (saved profiles, check & lock tools)
 │   │       ├── availability_service.py     # Segment overlap seat counting, fare calculation, RAC/WL status
 │   │       ├── booking_engine.py           # Concurrency-safe seat lock, PNR generation & RAC/WL allocation
 │   │       └── cancellation_service.py     # Full/partial cancellation & FIFO RAC/WL auto-upgrade engine
@@ -132,6 +134,9 @@ railway-booking-system/
 | `GET` | `/api/bookings/pnr/{pnr}` | Look up booking and passenger statuses by PNR |
 | `GET` | `/api/bookings/my-bookings` | Fetch authenticated user's booking history |
 | `POST` | `/api/bookings/{pnr}/cancel` | Cancel full ticket or selected passengers with FIFO RAC/WL auto-upgrade |
+| `GET` | `/api/passengers/saved` | List current user's saved passenger profiles (`me`, `wife`, etc.) |
+| `POST` | `/api/passengers/saved` | Create or update a saved passenger profile by label |
+| `DELETE` | `/api/passengers/saved/{profile_id}` | Delete a saved passenger profile |
 | `GET` | `/api/admin/trains` | *(Admin)* List all trains |
 | `POST` | `/api/admin/trains` | *(Admin)* Create a new train with coaches, seats & 30-day inventory |
 | `PATCH` | `/api/admin/trains/{train_id}/fare` | *(Admin)* Update base fare per km |
@@ -265,3 +270,4 @@ npm run build      # Use npm.cmd run build on Windows PowerShell if scripts are 
 - [x] Production static bundle serving & Nginx reverse proxy (`main.py`, `nginx.conf`)
 - [x] Razorpay Test Mode strict 2-step order & HMAC-SHA256 cryptographic payment verification (`payments.py`, `booking_engine.py`, `CheckoutModal.jsx`)
 - [x] AI Booking Agent with live multi-class availability check, confirm-to-lock & one-click Razorpay trigger (`ai.py`, `ai_booking_agent.py`, `AiBookingAssistant.jsx`)
+- [x] Saved Passenger Profiles & AI alias resolution (`SavedPassenger`, `passengers.py`, `get_saved_passengers_tool`) for one-sentence bookings like `"Book tomorrow's 12951 for me and my wife"`

@@ -45,3 +45,12 @@ async def ensure_booking_payment_columns():
             await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_bookings_razorpay_order_id ON bookings (razorpay_order_id)"))
         if cols and "razorpay_signature" not in cols:
             await conn.execute(text("ALTER TABLE bookings ADD COLUMN razorpay_signature VARCHAR(128)"))
+
+
+async def init_db():
+    """Create any missing tables (e.g., saved_passengers) and migrate existing columns."""
+    import app.models  # noqa: F401 - register ORM models on Base.metadata
+
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    await ensure_booking_payment_columns()

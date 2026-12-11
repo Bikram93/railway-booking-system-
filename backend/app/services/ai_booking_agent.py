@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_ai_credentials, get_razorpay_credentials
-from app.models import BerthType, CoachClass, Station, Train, TrainRoute, TrainScheduleInventory
+from app.models import (
+    BerthType, CoachClass, SavedPassenger, Station, Train, TrainRoute, TrainScheduleInventory
+)
 from app.schemas.ai import AiActionPayload, AiChatRequest, AiChatResponse
 from app.schemas.bookings import BookingLockRequest, BookingResponse, PassengerInput
 from app.services.availability_service import get_segment_availability
@@ -22,6 +24,96 @@ CONFIRM_PATTERN = re.compile(
 )
 
 CLASS_ORDER_FOR_UPGRADE = ["3A", "2A", "SL"]
+
+ALIAS_SYNONYMS = {
+    "me": "me",
+    "myself": "me",
+    "self": "me",
+    "i": "me",
+    "wife": "wife",
+    "spouse": "wife",
+    "partner": "wife",
+    "husband": "husband",
+    "father": "father",
+    "dad": "father",
+    "papa": "father",
+    "mother": "mother",
+    "mom": "mother",
+    "mama": "mother",
+    "son": "son",
+    "daughter": "daughter",
+    "brother": "brother",
+    "sister": "sister",
+    "friend": "friend",
+}
+
+ALIAS_EXTRACT_PATTERN = re.compile(
+    r"\b(?:my\s+)?(myself|self|me|wife|spouse|partner|husband|father|dad|papa|mother|mom|mama|son|daughter|brother|sister|friend)\b",
+    re.IGNORECASE,
+)
+
+
+async def get_saved_passengers_tool(
+    db: AsyncSession, user_id: int, labels: list[str] | None = None
+) -> dict[str, Any]:
+    """Fetch reusable passenger profiles for the current user by label (e.g., ['me', 'wife'])."""
+    rows = (
+        await db.execute(
+            select(SavedPassenger)
+            .where(SavedPassenger.user_id == user_id)
+            .order_by(SavedPassenger.id.asc())
+        )
+    ).scalars().all()
+
+    by_label = {r.label.lower(): r for r in rows}
+
+    if not labels:
+        return {
+            "profiles": [
+                {
+                    "label": r.label,
+                    "name": r.name,
+                    "age": r.age,
+                    "gender": r.gender,
+                    "berth_preference": r.default_berth_preference.value if r.default_berth_preference else None,
+                }
+                for r in rows
+            ],
+            "missing_labels": [],
+        }
+
+    matched: list[dict[str, Any]] = []
+    missing: list[str] = []
+    seen: set[str] = set()
+    for raw_lbl in labels:
+        norm = ALIAS_SYNONYMS.get(raw_lbl.strip().lower(), raw_lbl.strip().lower())
+        if norm in seen:
+            continue
+        seen.add(norm)
+        prof = by_label.get(norm)
+        if prof:
+            matched.append(
+                {
+                    "label": prof.label,
+                    "name": prof.name,
+                    "age": prof.age,
+                    "gender": prof.gender,
+                    "berth_preference": prof.default_berth_preference.value if prof.default_berth_preference else None,
+                }
+            )
+        else:
+            missing.append(norm)
+
+    return {"profiles": matched, "missing_labels": missing}
+
+
+def _extract_requested_profile_labels(text: str) -> list[str]:
+    labels: list[str] = []
+    for m in ALIAS_EXTRACT_PATTERN.finditer(text):
+        norm = ALIAS_SYNONYMS.get(m.group(1).lower(), m.group(1).lower())
+        if norm not in labels:
+            labels.append(norm)
+    return labels
 
 
 def _parse_date_str(raw: str | None) -> date:
@@ -402,6 +494,7 @@ async def _extract_intent_from_message(db: AsyncSession, text: str) -> dict[str,
                 dest_code = s.code
 
     passengers = _extract_passengers_from_text(text, berth_pref)
+    requested_labels = [] if passengers else _extract_requested_profile_labels(text)
 
     return {
         "train_query": train_query,
@@ -411,10 +504,28 @@ async def _extract_intent_from_message(db: AsyncSession, text: str) -> dict[str,
         "preferred_class": preferred_class,
         "berth_preference": berth_pref,
         "passengers": passengers,
+        "requested_labels": requested_labels,
     }
 
 
 TOOL_DECLARATIONS = [
+    {
+        "name": "get_saved_passengers_tool",
+        "description": (
+            "Fetch saved passenger profiles for the logged-in user (e.g., 'me', 'wife', 'father'). "
+            "Always call this when the user refers to themselves or family members like 'me and my wife'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "labels": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional profile labels like ['me', 'wife']. Omit to list all saved profiles.",
+                }
+            },
+        },
+    },
     {
         "name": "check_availability_tool",
         "description": (
@@ -494,9 +605,10 @@ async def _run_gemini_agent(
     system_text = (
         f"You are an IRCTC Railway AI Booking Assistant. Today is {today_iso}; tomorrow is {tomorrow_iso}. "
         "1) Extract train_number/name, travel_date, class_type (SL/3A/2A), passengers (name, age, gender, berth_preference). "
-        "2) ALWAYS call check_availability_tool first to inspect live SL, 3A, 2A availability; avoid WL if AVAILABLE or RAC exists in another class. "
-        "3) Do NOT call lock_seat_tool unless the user explicitly confirms booking or confirm_booking=true. "
-        "4) Keep replies concise and structured."
+        "2) If the user says 'me', 'myself', 'my wife', 'my father', etc., call get_saved_passengers_tool first to resolve their saved passenger details. "
+        "3) ALWAYS call check_availability_tool to inspect live SL, 3A, 2A availability; avoid WL if AVAILABLE or RAC exists in another class. "
+        "4) Do NOT call lock_seat_tool unless the user explicitly confirms booking or confirm_booking=true. "
+        "5) Keep replies concise and structured."
     )
 
     contents: list[dict[str, Any]] = []
@@ -509,6 +621,7 @@ async def _run_gemini_agent(
     contents.append({"role": "user", "parts": [{"text": user_prompt}]})
 
     last_availability = None
+    last_saved_passengers: list[dict[str, Any]] = []
     locked_booking = None
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
 
@@ -548,8 +661,9 @@ async def _run_gemini_agent(
                     pending = req.pending_itinerary
                     if not pending and last_availability:
                         extracted = await _extract_intent_from_message(db, req.message)
-                        if extracted.get("passengers"):
-                            pending = _build_pending_itinerary(last_availability, extracted["passengers"])
+                        pax_list = extracted.get("passengers") or last_saved_passengers
+                        if pax_list:
+                            pending = _build_pending_itinerary(last_availability, pax_list)
                     return AiChatResponse(
                         reply=reply_text or "Here is what I found.",
                         provider="gemini",
@@ -564,7 +678,19 @@ async def _run_gemini_agent(
                 for call in fn_calls:
                     name = call["name"]
                     args = call.get("args") or {}
-                    if name == "check_availability_tool":
+                    if name == "get_saved_passengers_tool":
+                        tool_out = await get_saved_passengers_tool(db, user_id=user_id, **args)
+                        if tool_out.get("profiles"):
+                            last_saved_passengers = [
+                                {
+                                    "name": p["name"],
+                                    "age": p["age"],
+                                    "gender": p["gender"],
+                                    "berth_preference": p.get("berth_preference"),
+                                }
+                                for p in tool_out["profiles"]
+                            ]
+                    elif name == "check_availability_tool":
                         tool_out = await check_availability_tool(db, **args)
                         if tool_out.get("found"):
                             last_availability = tool_out
@@ -635,13 +761,28 @@ async def handle_ai_booking_chat(
             ),
         )
 
-    # Step 1 & 2: Intent extraction + live multi-class availability check
+    # Step 1 & 2: Intent extraction + Saved Passenger Profile resolution + live multi-class check
     extracted = await _extract_intent_from_message(db, req.message)
+    missing_profiles: list[str] = []
+    if not extracted["passengers"] and extracted.get("requested_labels"):
+        saved_res = await get_saved_passengers_tool(db, user_id=user_id, labels=extracted["requested_labels"])
+        missing_profiles = saved_res["missing_labels"]
+        if saved_res["profiles"] and not missing_profiles:
+            extracted["passengers"] = [
+                {
+                    "name": p["name"],
+                    "age": p["age"],
+                    "gender": p["gender"],
+                    "berth_preference": extracted.get("berth_preference") or p.get("berth_preference"),
+                }
+                for p in saved_res["profiles"]
+            ]
+
     if not extracted["train_query"] and not (extracted["source_code"] and extracted["dest_code"]):
         return AiChatResponse(
             reply=(
                 "Please mention a train name/number (e.g. 'Mumbai Rajdhani' or '12951') or route "
-                "('from SBC to NDLS'), date, class (SL/3A/2A), and passenger details (e.g. 'Rahul, 28, Male')."
+                "('from SBC to NDLS'), date, class (SL/3A/2A), and passenger details (e.g. 'Rahul, 28, Male' or 'for me and my wife')."
             ),
             provider="local-nlp",
             extracted=extracted,
@@ -663,6 +804,20 @@ async def handle_ai_booking_chat(
         )
 
     chosen_class = avail["recommended_class"]
+    if missing_profiles:
+        missing_str = ", ".join(f"'{m}'" for m in missing_profiles)
+        return AiChatResponse(
+            reply=(
+                f"Found **{avail['train_number']} {avail['train_name']}** "
+                f"({avail['source_code']} → {avail['dest_code']} on {avail['travel_date']}). "
+                f"I couldn't find saved passenger profile(s) for {missing_str}. "
+                "Add them under **Saved Profiles** above, or type their Name, Age, Gender."
+            ),
+            provider="local-nlp",
+            extracted=extracted,
+            availability=avail["classes"],
+        )
+
     if not extracted["passengers"]:
         class_lines = " | ".join(f"{c['coach_class']}: {c['status_label']} (₹{c['fare']})" for c in avail["classes"])
         return AiChatResponse(
@@ -670,7 +825,7 @@ async def handle_ai_booking_chat(
                 f"Found **{avail['train_number']} {avail['train_name']}** "
                 f"({avail['source_code']} → {avail['dest_code']} on {avail['travel_date']}). "
                 f"Live availability: {class_lines}. {avail['recommendation_reason']} "
-                "Please provide passenger details (e.g., 'for Rahul, 28, Male, lower berth')."
+                "Please provide passenger details (e.g., 'for Rahul, 28, Male' or 'for me and my wife')."
             ),
             provider="local-nlp",
             extracted=extracted,
