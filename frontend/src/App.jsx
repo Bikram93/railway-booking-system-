@@ -4,6 +4,7 @@ import AuthModal from "./components/AuthModal";
 import TrainSearchPage from "./components/TrainSearchPage";
 import PnrEnquiryWidget from "./components/PnrEnquiryWidget";
 import CheckoutModal from "./components/CheckoutModal";
+import AiBookingAssistant from "./components/AiBookingAssistant";
 import MyBookingsPage from "./pages/MyBookingsPage";
 import AdminDashboard from "./pages/AdminDashboard";
 
@@ -11,6 +12,7 @@ function MainApp() {
   const { user, isAdmin, openAuthModal, logout } = useAuth();
   const [activeTab, setActiveTab] = useState("SEARCH"); // SEARCH | MY_BOOKINGS | ADMIN
   const [bookingSelection, setBookingSelection] = useState(null);
+  const [prelockedData, setPrelockedData] = useState(null);
 
   useEffect(() => {
     if (!user && activeTab !== "SEARCH") {
@@ -66,7 +68,19 @@ function MainApp() {
 
       <CheckoutModal
         selection={bookingSelection}
-        onClose={() => setBookingSelection(null)}
+        prelockedData={prelockedData}
+        onClose={() => {
+          setBookingSelection(null);
+          setPrelockedData(null);
+        }}
+      />
+      <AiBookingAssistant
+        onPaymentReady={(booking, trainSummary) =>
+          setPrelockedData({ booking, trainSummary, initialStep: "PAYMENT" })
+        }
+        onBookingConfirmed={(booking, trainSummary) =>
+          setPrelockedData({ booking, trainSummary, initialStep: "RECEIPT" })
+        }
       />
       <AuthModal />
     </div>

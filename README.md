@@ -37,6 +37,7 @@ railway-booking-system/
 │   │   │   └── models.py                   # User, Station, Train, TrainRoute, Coach, Seat, Inventory, Booking, Passenger
 │   │   ├── schemas/
 │   │   │   ├── __init__.py
+│   │   │   ├── ai.py                       # AI Booking Agent chat & action payload schemas
 │   │   │   ├── auth.py                     # Register, login, user, and token schemas
 │   │   │   ├── bookings.py                 # Seat lock, payment callback, and PNR response schemas
 │   │   │   └── trains.py                   # Station autocomplete & train search availability schemas
@@ -47,8 +48,10 @@ railway-booking-system/
 │   │   │       ├── trains.py               # Station search & segment-based train availability
 │   │   │       ├── bookings.py             # Atomic seat lock, payment callback, PNR lookup, history & cancel
 │   │   │       ├── payments.py             # Razorpay Test Mode 2-step order & HMAC verification routes
-│   │   │       └── admin.py                # Admin train creation, fare updates & schedule cancellation
+│   │   │       ├── admin.py                # Admin train creation, fare updates & schedule cancellation
+│   │   │       └── ai.py                   # Natural-language AI Booking Agent chat endpoint
 │   │   └── services/
+│   │       ├── ai_booking_agent.py         # Tool-calling AI agent (Gemini + local NLP fallback)
 │   │       ├── availability_service.py     # Segment overlap seat counting, fare calculation, RAC/WL status
 │   │       ├── booking_engine.py           # Concurrency-safe seat lock, PNR generation & RAC/WL allocation
 │   │       └── cancellation_service.py     # Full/partial cancellation & FIFO RAC/WL auto-upgrade engine
@@ -61,6 +64,7 @@ railway-booking-system/
 │   ├── test_chunk4.py                      # Atomic seat lock, payment callback & concurrency verification script
 │   ├── test_chunk5.py                      # PNR, cancellation FIFO upgrade & admin verification script
 │   ├── test_razorpay.py                    # Razorpay 2-step order & HMAC-SHA256 verification tests
+│   ├── test_ai_agent.py                    # AI Booking Agent extraction, smart-class & Gemini tool tests
 │   ├── .env.example                        # Environment variable template (Razorpay Test Mode & JWT)
 │   ├── requirements.txt
 │   └── railway.db                          # Auto-generated SQLite database (gitignored)
@@ -76,7 +80,10 @@ railway-booking-system/
         │   └── axiosClient.js              # Axios instance (http://localhost:8000/api) + JWT interceptors
         ├── context/
         │   └── AuthContext.jsx             # Global session state (sessionStorage) & auth modal state
+        ├── utils/
+        │   └── razorpayCheckout.js         # Shared Razorpay Checkout.js loader & 2-step verification helper
         ├── components/
+        │   ├── AiBookingAssistant.jsx      # Natural-language AI chat widget + one-click Razorpay trigger
         │   ├── AuthModal.jsx               # Login / Register modal
         │   ├── CheckoutModal.jsx           # 3-step passenger, simulated payment & receipt modal
         │   ├── PnrEnquiryWidget.jsx        # Live 10-digit PNR status enquiry card
@@ -106,6 +113,7 @@ railway-booking-system/
   - **Segment-Aware Availability** (`backend/app/services/availability_service.py`): Checks overlapping `(from_stop_seq, to_stop_seq)` segments for `CONFIRMED`, `RAC`, and unexpired `PENDING_PAYMENT` bookings, calculates dynamic class fares (`SL: 1.0x`, `3A: 2.6x`, `2A: 3.8x`, rounded to ₹5, min ₹50), and computes `AVL`, `RAC`, `WL`, or `REGRET` labels.
   - **Atomic Seat Locking & Booking Engine** (`backend/app/services/booking_engine.py`): Executes `BEGIN IMMEDIATE` inside an atomic SQLAlchemy transaction to prevent double-booking under concurrency, generates unique 10-digit PNRs, allocates requested berth preferences (`LB`, `MB`, `UB`, `SL`, `SU`) before falling back to `RAC` / `WL` / `409 REGRET`, and finalizes bookings on payment callback (`CheckoutModal.jsx` 3-step passenger → simulated payment → e-ticket receipt flow).
   - **Cancellation & FIFO Promotion** (`backend/app/services/cancellation_service.py`): Supports full-PNR or per-passenger cancellation (`CAN` / `RELEASED`) and promotes eligible `RAC` → `CNF` and `WL` → `RAC` sequentially.
+  - **AI Booking Agent** (`backend/app/services/ai_booking_agent.py`, `AiBookingAssistant.jsx`): Extracts train, date, class, and passenger details (natural text or pasted/uploaded CSV), runs live `check_availability_tool` across `SL`/`3A`/`2A` (avoiding `WL` when `AVAILABLE` or `RAC` exists), requires explicit user confirmation before calling `lock_seat_tool`, and auto-triggers Razorpay Checkout. Uses Google Gemini Function Calling when `GEMINI_API_KEY` is configured, or a zero-cost built-in NLP engine locally.
 
 ### Active API Routes
 | Method | Endpoint | Description |
@@ -128,6 +136,7 @@ railway-booking-system/
 | `POST` | `/api/admin/trains` | *(Admin)* Create a new train with coaches, seats & 30-day inventory |
 | `PATCH` | `/api/admin/trains/{train_id}/fare` | *(Admin)* Update base fare per km |
 | `DELETE` | `/api/admin/trains/{train_id}/schedule/{travel_date}` | *(Admin)* Cancel train run on a date and cancel affected PNRs |
+| `POST` | `/api/ai/chat` | Natural-language AI Booking Agent (live check + confirm-to-lock + payment action) |
 
 ---
 
@@ -137,7 +146,7 @@ railway-booking-system/
 
 | Side | File | Keys Used | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Backend** | `backend/.env` (copy from `backend/.env.example`) | `RAZORPAY_KEY_ID` (`rzp_test_...`), `RAZORPAY_KEY_SECRET`, `JWT_SECRET_KEY` | Creates Razorpay Test Mode orders, cryptographically verifies HMAC-SHA256 signatures, and signs JWT auth tokens. |
+| **Backend** | `backend/.env` (copy from `backend/.env.example`) | `RAZORPAY_KEY_ID` (`rzp_test_...`), `RAZORPAY_KEY_SECRET`, `JWT_SECRET_KEY`, optional `GEMINI_API_KEY` | Creates Razorpay Test Mode orders, verifies HMAC-SHA256 signatures, signs JWTs, and enables Gemini Function Calling (falls back to built-in NLP if omitted). |
 | **Frontend** | *None required* (`frontend/src/api/axiosClient.js`) | Receives `key_id` + `order_id` dynamically from `POST /api/payments/razorpay/order` | **Never** store `RAZORPAY_KEY_SECRET` in React. Checkout.js uses the public `key_id` returned by the backend for each order. |
 
 **How to get free Razorpay Test Mode keys:**
@@ -189,31 +198,53 @@ npm run dev
 
 ---
 
-### 4. End-to-End Booking & Razorpay Test Flow
+### 4. End-to-End Manual Testing (Razorpay Test Mode)
 1. Open `http://localhost:5173` (or `5174`) and log in as `rahul@rail.in` / `user123` (or register a new account).
 2. Search a route (e.g. `SBC` → `NDLS`, today's date) and click any available class card (`SL`, `3A`, `2A`).
-3. Enter passenger details and click **Lock Seats & Pay →** (`POST /api/bookings/lock` holds seats for 5 minutes with status `PENDING_PAYMENT`).
+3. Enter passenger details and click **Lock Seats & Pay →** (`POST /api/bookings/lock` locks seats for 5 minutes with status `PENDING_PAYMENT` / `LOCKED`).
 4. In Checkout:
-   - **Razorpay Test Mode (2-Step HMAC Verified):** Opens Razorpay Checkout.js using `key_id` + `order_id` from `/api/payments/razorpay/order`; complete payment with Razorpay test credentials (e.g. test UPI `success@razorpay` or any Razorpay test card). Backend `/api/payments/razorpay/verify` verifies the HMAC-SHA256 signature before marking seats `BOOKED` and booking `CONFIRMED`.
+   - **Razorpay Test Mode (2-Step HMAC Verified):** Click **Pay ₹... Now** to create a Razorpay order (`/api/payments/razorpay/order`) and open the Razorpay Checkout modal. Complete the test payment using:
+     - **Test UPI:** `success@razorpay`
+     - **Test Card:** `4111 1111 1111 1111` (any future expiry, any 3-digit CVV)
+     - FastAPI `/api/payments/razorpay/verify` cryptographically verifies the HMAC-SHA256 signature (`razorpay_order_id|razorpay_payment_id`) before marking seats `BOOKED` and booking `CONFIRMED`.
    - **Simulated UPI / Card (Local Dev Mode):** Offline fallback calling `/api/bookings/{pnr}/payment-callback` if Razorpay keys are not set in `backend/.env`.
-5. Check live status via **Live PNR Status Enquiry**, cancel passengers in **My Bookings** (triggering FIFO `RAC` → `CNF` / `WL` → `RAC` upgrades), or log in as `admin@rail.in` / `admin123` to manage trains and schedules in **Admin Panel**.
+5. Verify post-booking features:
+   - Check live status via **Live PNR Status Enquiry** on the home tab.
+   - Open **My Bookings** to test partial or full cancellation (triggering FIFO `RAC` → `CNF` / `WL` → `RAC` upgrades).
+   - Log in as `admin@rail.in` / `admin123` and open **Admin Panel** to add trains, edit fares, or cancel a date run.
 
 ---
 
 ## Verification & Load Testing
 
+### Automated Backend Tests (No Razorpay Keys Required)
 From `backend/` (with the virtual environment activated):
 ```bash
+# Station autocomplete & segment availability (Chunk 3)
 python test_chunk3.py
-python test_chunk4.py
-python test_chunk5.py
-python test_razorpay.py
-python test_setup.py
 
-# 100-concurrent-user Locust load test (with backend running on port 8000)
+# Atomic seat locking, 5-min expiry, RAC/WL & 20-way concurrency (Chunk 4)
+python test_chunk4.py
+
+# PNR lookup, partial cancellation FIFO upgrade & admin routes (Chunk 5)
+python test_chunk5.py
+
+# Razorpay 2-step order creation, HMAC-SHA256 verification & forged-signature rejection
+python test_razorpay.py
+
+# AI Booking Agent intent extraction, smart class pick, lock & Gemini tool loop
+python test_ai_agent.py
+
+# 100-concurrent-user Locust load test (with uvicorn running on port 8000)
 locust -f tests/load_test.py --headless -u 100 -r 25 -t 25s --host http://127.0.0.1:8000
 # Or interactive Locust UI via locustfile.py:
 locust -f locustfile.py --host http://127.0.0.1:8000
+```
+
+### Frontend Build Check
+From `frontend/`:
+```bash
+npm run build      # Use npm.cmd run build on Windows PowerShell if scripts are disabled
 ```
 
 ---
@@ -233,3 +264,4 @@ locust -f locustfile.py --host http://127.0.0.1:8000
 - [x] 100-concurrent-user Locust load test (`tests/load_test.py`)
 - [x] Production static bundle serving & Nginx reverse proxy (`main.py`, `nginx.conf`)
 - [x] Razorpay Test Mode strict 2-step order & HMAC-SHA256 cryptographic payment verification (`payments.py`, `booking_engine.py`, `CheckoutModal.jsx`)
+- [x] AI Booking Agent with live multi-class availability check, confirm-to-lock & one-click Razorpay trigger (`ai.py`, `ai_booking_agent.py`, `AiBookingAssistant.jsx`)

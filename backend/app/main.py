@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import auth, trains, bookings, payments, admin
+from app.api.routes import auth, trains, bookings, payments, admin, ai
 from app.database import ensure_booking_payment_columns
 
 
@@ -29,6 +29,7 @@ app.include_router(trains.router)
 app.include_router(bookings.router)
 app.include_router(payments.router)
 app.include_router(admin.router)
+app.include_router(ai.router)
 
 @app.get("/health")
 async def health_check():

@@ -1,26 +1,9 @@
 import { useState, useEffect } from "react";
 import axiosClient from "../api/axiosClient";
 import { useAuth } from "../context/AuthContext";
+import { launchRazorpayPayment } from "../utils/razorpayCheckout";
 
-function loadRazorpayScript() {
-  if (window.Razorpay) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
-    if (existing) {
-      existing.addEventListener("load", () => resolve(Boolean(window.Razorpay)));
-      existing.addEventListener("error", () => resolve(false));
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.async = true;
-    script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
-
-export default function CheckoutModal({ selection, onClose }) {
+export default function CheckoutModal({ selection, prelockedData, onClose }) {
   const { user, openAuthModal } = useAuth();
   const [step, setStep] = useState("PASSENGERS"); // PASSENGERS -> PAYMENT -> RECEIPT
   const [passengers, setPassengers] = useState([
@@ -35,13 +18,21 @@ export default function CheckoutModal({ selection, onClose }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (prelockedData?.booking) {
+      setBooking(prelockedData.booking);
+      setStep(prelockedData.initialStep || "PAYMENT");
+      setSecondsLeft(300);
+      setPaymentMethod("RAZORPAY_TEST");
+      setError("");
+      return;
+    }
     setStep("PASSENGERS");
     setPassengers([{ name: "", age: "", gender: "M", berth_preference: "LB" }]);
     setBooking(null);
     setSecondsLeft(300);
     setPaymentMethod("RAZORPAY_TEST");
     setError("");
-  }, [selection]);
+  }, [selection, prelockedData]);
 
   useEffect(() => {
     if (step !== "PAYMENT") return;
@@ -56,8 +47,18 @@ export default function CheckoutModal({ selection, onClose }) {
     return () => clearInterval(timer);
   }, [step]);
 
-  if (!selection) return null;
-  const { train, selectedClass, travelDate } = selection;
+  if (!selection && !prelockedData?.booking) return null;
+  const train = selection?.train || {
+    train_number: prelockedData?.trainSummary?.train_number || "",
+    train_name: prelockedData?.trainSummary?.train_name || "Selected Train",
+    source_code: prelockedData?.trainSummary?.source_code || "",
+    dest_code: prelockedData?.trainSummary?.dest_code || "",
+  };
+  const selectedClass = selection?.selectedClass || {
+    coach_class: prelockedData?.booking?.coach_class || prelockedData?.trainSummary?.coach_class,
+    fare: prelockedData?.trainSummary?.per_pax_fare || prelockedData?.booking?.total_fare || 0,
+  };
+  const travelDate = selection?.travelDate || prelockedData?.booking?.travel_date || "";
 
   const addPassenger = () => {
     if (passengers.length < 6) {
@@ -114,57 +115,21 @@ export default function CheckoutModal({ selection, onClose }) {
     setLoading(true);
     setError("");
     try {
-      const sdkLoaded = await loadRazorpayScript();
-      if (!sdkLoaded) {
-        setError("Failed to load Razorpay Checkout SDK. Check internet connection or use Simulated Dev Mode.");
-        setLoading(false);
-        return;
-      }
-
-      // 2-Step Step 1: Create authenticated Razorpay order on backend
-      const { data: order } = await axiosClient.post("/payments/razorpay/order", {
+      await launchRazorpayPayment({
         pnr: booking.pnr,
-      });
-
-      const rzp = new window.Razorpay({
-        key: order.key_id,
-        amount: order.amount,
-        currency: order.currency,
-        name: "IRCTC Railway Portal (Test Mode)",
         description: `PNR ${booking.pnr} • ${train.train_number} ${train.train_name}`,
-        order_id: order.order_id,
-        prefill: {
-          name: user?.full_name || "",
-          email: user?.email || "",
+        user,
+        onSuccess: (verified) => {
+          setBooking(verified);
+          setStep("RECEIPT");
+          setLoading(false);
         },
-        theme: { color: "#213d77" },
-        modal: {
-          ondismiss: () => setLoading(false),
+        onError: (msg) => {
+          setError(msg);
+          setLoading(false);
         },
-        // 2-Step Step 2: Cryptographically verify HMAC-SHA256 signature on backend
-        handler: async (rzpResponse) => {
-          try {
-            const { data: verified } = await axiosClient.post("/payments/razorpay/verify", {
-              pnr: booking.pnr,
-              razorpay_order_id: rzpResponse.razorpay_order_id,
-              razorpay_payment_id: rzpResponse.razorpay_payment_id,
-              razorpay_signature: rzpResponse.razorpay_signature,
-            });
-            setBooking(verified);
-            setStep("RECEIPT");
-          } catch (verifyErr) {
-            setError(verifyErr.response?.data?.detail || "Payment signature verification failed");
-          } finally {
-            setLoading(false);
-          }
-        },
+        onDismiss: () => setLoading(false),
       });
-
-      rzp.on("payment.failed", (resp) => {
-        setError(resp?.error?.description || "Razorpay payment failed");
-        setLoading(false);
-      });
-      rzp.open();
     } catch (err) {
       setError(err.response?.data?.detail || "Could not initiate Razorpay Test Mode checkout");
       setLoading(false);
