@@ -23,13 +23,13 @@ A full-stack railway reservation application inspired by IRCTC, built with **Rea
 ```text
 railway-booking-system/
 ├── .gitignore
+├── nginx.conf                              # Nginx SPA static serving + /api/ reverse proxy config
 ├── README.md
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                         # FastAPI entry point, CORS, routers, /health
+│   │   ├── main.py                         # FastAPI entry point, CORS, routers, /health & static dist mount
 │   │   ├── database.py                     # Async SQLite engine, WAL pragmas & session manager
 │   │   ├── core/
-│   │   │   ├── config.py                   # [Placeholder] Environment variables & settings
 │   │   │   └── security.py                 # Bcrypt hashing & JWT creation/verification
 │   │   ├── models/
 │   │   │   ├── __init__.py                 # Re-exports ORM models & enums
@@ -45,15 +45,14 @@ railway-booking-system/
 │   │   │       ├── auth.py                 # Register, login, /me profile
 │   │   │       ├── trains.py               # Station search & segment-based train availability
 │   │   │       ├── bookings.py             # Atomic seat lock, payment callback, PNR lookup, history & cancel
-│   │   │       ├── payments.py             # [Placeholder] Payment verification & webhook
 │   │   │       └── admin.py                # Admin train creation, fare updates & schedule cancellation
 │   │   └── services/
 │   │       ├── availability_service.py     # Segment overlap seat counting, fare calculation, RAC/WL status
 │   │       ├── booking_engine.py           # Concurrency-safe seat lock, PNR generation & RAC/WL allocation
-│   │       ├── cancellation_service.py     # Full/partial cancellation & FIFO RAC/WL auto-upgrade engine
-│   │       └── pnr_generator.py            # [Placeholder] Dedicated PNR generator helper
+│   │       └── cancellation_service.py     # Full/partial cancellation & FIFO RAC/WL auto-upgrade engine
 │   ├── tests/
 │   │   └── load_test.py                    # Locust 100-concurrent-user load test + double-booking check
+│   ├── locustfile.py                       # Locust load test entrypoint
 │   ├── seed.py                             # Seeds 22 stations, 10 trains, 3,200 seats, 30-day inventory
 │   ├── test_setup.py                       # Auth & DB seed verification script
 │   ├── test_chunk3.py                      # Station autocomplete & train search verification script
@@ -78,16 +77,8 @@ railway-booking-system/
         │   ├── CheckoutModal.jsx           # 3-step passenger, simulated payment & receipt modal
         │   ├── PnrEnquiryWidget.jsx        # Live 10-digit PNR status enquiry card
         │   ├── StationAutocomplete.jsx     # Debounced/live station search dropdown
-        │   ├── TrainSearchPage.jsx         # Train search, class filter tabs (SL, 3A, 2A), fare/status cards
-        │   ├── Navbar.jsx                  # [Placeholder]
-        │   ├── TrainSearchForm.jsx         # [Placeholder]
-        │   ├── TrainCard.jsx               # [Placeholder]
-        │   └── PassengerForm.jsx           # [Placeholder]
+        │   └── TrainSearchPage.jsx         # Train search, class filter tabs (SL, 3A, 2A), fare/status cards
         └── pages/
-            ├── Home.jsx                    # [Placeholder]
-            ├── SearchResults.jsx           # [Placeholder]
-            ├── BookingCheckout.jsx         # [Placeholder]
-            ├── MyBookings.jsx              # [Placeholder]
             ├── MyBookingsPage.jsx          # User booking history with full/partial ticket cancellation
             └── AdminDashboard.jsx          # Admin panel to add trains, edit fares & cancel date runs
 ```
@@ -107,8 +98,10 @@ railway-booking-system/
   - **Berths:** `LB`, `MB`, `UB`, `SL`, `SU`
   - **Booking Lifecycle:** `PENDING_PAYMENT` (5-min hold via `locked_until`), `CONFIRMED`, `RAC`, `WAITLIST`, `CANCELLED`, `EXPIRED`
   - **Seat Lock Lifecycle:** `LOCKED` (5-min hold), `BOOKED` (post-payment), `RELEASED` (expired)
+  - **Composite Indexes:** `idx_booking_train_date_class`, `idx_booking_pnr`, `idx_booking_status_lock` on `Booking`, plus `idx_seat_date_lookup` on `Passenger`.
   - **Segment-Aware Availability** (`backend/app/services/availability_service.py`): Checks overlapping `(from_stop_seq, to_stop_seq)` segments for `CONFIRMED`, `RAC`, and unexpired `PENDING_PAYMENT` bookings, calculates dynamic class fares (`SL: 1.0x`, `3A: 2.6x`, `2A: 3.8x`, rounded to ₹5, min ₹50), and computes `AVL`, `RAC`, `WL`, or `REGRET` labels.
   - **Atomic Seat Locking & Booking Engine** (`backend/app/services/booking_engine.py`): Executes `BEGIN IMMEDIATE` inside an atomic SQLAlchemy transaction to prevent double-booking under concurrency, generates unique 10-digit PNRs, allocates requested berth preferences (`LB`, `MB`, `UB`, `SL`, `SU`) before falling back to `RAC` / `WL` / `409 REGRET`, and finalizes bookings on payment callback (`CheckoutModal.jsx` 3-step passenger → simulated payment → e-ticket receipt flow).
+  - **Cancellation & FIFO Promotion** (`backend/app/services/cancellation_service.py`): Supports full-PNR or per-passenger cancellation (`CAN` / `RELEASED`) and promotes eligible `RAC` → `CNF` and `WL` → `RAC` sequentially.
 
 ### Active API Routes
 | Method | Endpoint | Description |
@@ -163,7 +156,7 @@ npm run dev
 
 ---
 
-## Verification Scripts
+## Verification & Load Testing
 
 From `backend/` (with the virtual environment activated):
 ```bash
@@ -171,13 +164,26 @@ python test_chunk3.py
 python test_chunk4.py
 python test_chunk5.py
 python test_setup.py
+
+# 100-concurrent-user Locust load test (with backend running on port 8000)
+locust -f tests/load_test.py --headless -u 100 -r 25 -t 25s --host http://127.0.0.1:8000
+# Or interactive Locust UI via locustfile.py:
+locust -f locustfile.py --host http://127.0.0.1:8000
 ```
 
 ---
 
-## Roadmap (Remaining Placeholders)
+## Production Serving
+
+1. Build the frontend bundle (`cd frontend && npm run build`).
+2. Either serve directly from FastAPI (`backend/app/main.py` mounts `frontend/dist` at `/` when present) or deploy behind [nginx.conf](nginx.conf), which serves `frontend/dist` and proxies `/api/` to Uvicorn on `127.0.0.1:8000`.
+
+---
+
+## Roadmap
 - [x] Atomic seat lock, PNR generation, RAC/WL allocation, and simulated payment checkout (`bookings.py`, `booking_engine.py`, `CheckoutModal.jsx`)
 - [x] Ticket cancellation & RAC/WL auto-upgrade (`bookings.py`, `cancellation_service.py`)
 - [x] Live PNR enquiry, booking history & cancellation UI (`PnrEnquiryWidget.jsx`, `MyBookingsPage.jsx`)
 - [x] Admin train/schedule management (`admin.py`, `AdminDashboard.jsx`)
 - [x] 100-concurrent-user Locust load test (`tests/load_test.py`)
+- [x] Production static bundle serving & Nginx reverse proxy (`main.py`, `nginx.conf`)
